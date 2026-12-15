@@ -1039,6 +1039,29 @@ async def create_transaction(
 ):
     employee = auth.verify_employee(company, tx.employee_username, tx.employee_password, db)
 
+    # Duplicate protection: the desktop app can send the same entry twice (e.g. two sync passes
+    # running at once). Serialise transaction creation per company, then skip an entry that is
+    # identical to one we already stored.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(company.id)})
+
+    dup_q = db.query(models.Transaction).filter(
+        models.Transaction.company_id == company.id,
+        models.Transaction.employee_id == employee.username,
+        models.Transaction.type == tx.type,
+        models.Transaction.amount == tx.amount,
+        models.Transaction.category == tx.category,
+        models.Transaction.note == tx.note,
+    )
+    if tx.created_at:
+        dup_q = dup_q.filter(models.Transaction.created_at == tx.created_at)
+    else:
+        dup_q = dup_q.filter(models.Transaction.created_at >= datetime.utcnow() - timedelta(seconds=5))
+    existing_tx = dup_q.first()
+    if existing_tx:
+        db.commit()  # releases the advisory lock
+        return existing_tx
+
     db_tx = models.Transaction(
         company_id=company.id, employee_id=employee.username, type=tx.type,
         amount=tx.amount, category=tx.category, note=tx.note,
@@ -1732,6 +1755,7 @@ def low_stock(
 ):
     return db.query(models.InventoryItem).filter(
         models.InventoryItem.company_id == company.id,
+        models.InventoryItem.reorder_level > 0,
         models.InventoryItem.quantity_on_hand <= models.InventoryItem.reorder_level
     ).all()
 

@@ -352,6 +352,15 @@
 
     const dashUser = prompt("Dashboard username:");
     const dashPass = prompt("Dashboard password:");
+    // The server stores times in UTC without a "Z"; add it so the browser shows local (Addis) time.
+    function parseUtc(s) {
+      if (!s) return new Date(0);
+      if (s instanceof Date) return s;
+      const str = String(s);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return new Date(str);
+      return new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(str) ? str : str + "Z");
+    }
+
     const authHeader = "Basic " + btoa(`${dashUser}:${dashPass}`);
 
     function fmt(amount, cur) {
@@ -398,7 +407,7 @@
       const rawMaterials = Object.values(inventoryItems).filter(i => i.category !== "fixed_asset");
       const fixedAssets = Object.values(inventoryItems).filter(i => i.category === "fixed_asset");
 
-      const lowCount = rawMaterials.filter(i => i.quantity_on_hand <= i.reorder_level).length;
+      const lowCount = rawMaterials.filter(i => i.reorder_level > 0 && i.quantity_on_hand <= i.reorder_level).length;
       document.getElementById("lowstock-total").textContent = lowCount;
 
       const rawValue = rawMaterials.reduce((sum, i) => sum + (i.quantity_on_hand * (i.unit_cost || 0)), 0);
@@ -417,14 +426,14 @@
       const filter = (document.getElementById("tx-search").value || "").toLowerCase();
       txBody.innerHTML = "";
       Object.values(allTransactions)
-        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .sort((a, b) => parseUtc(b.created_at) - parseUtc(a.created_at))
         .forEach(tx => {
           const haystack = `${tx.employee_id} ${tx.category} ${tx.note || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
 
           const row = document.createElement("tr");
           row.id = `tx-row-${tx.id}`;
-          const dateTime = new Date(tx.created_at).toLocaleString();
+          const dateTime = parseUtc(tx.created_at).toLocaleString();
           const receiptCell = tx.receipt_mime
             ? `<button onclick="viewReceipt(${tx.id})" style="cursor:pointer;">📎 View</button>`
             : "—";
@@ -528,7 +537,7 @@
         if (filter && !haystack.includes(filter)) return;
 
         const row = document.createElement("tr");
-        const isLow = item.quantity_on_hand <= item.reorder_level;
+        const isLow = item.reorder_level > 0 && item.quantity_on_hand <= item.reorder_level;
         if (isLow) row.classList.add("low-stock-row");
         const value = item.quantity_on_hand * (item.unit_cost || 0);
         row.innerHTML = `
@@ -662,13 +671,13 @@
       const filter = (document.getElementById("move-search").value || "").toLowerCase();
       movementBody.innerHTML = "";
       Object.values(allMovements)
-        .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))
+        .sort((a, b) => parseUtc(b.created_at) - parseUtc(a.created_at))
         .forEach(move => {
           const haystack = `${move.item_name} ${move.sku} ${move.employee_id || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
 
           const row = document.createElement("tr");
-          const dateTime = move.created_at ? new Date(move.created_at).toLocaleString() : "";
+          const dateTime = move.created_at ? parseUtc(move.created_at).toLocaleString() : "";
           row.innerHTML = `
             <td>${dateTime}</td>
             <td>${move.item_name} (${move.sku})</td>
@@ -696,7 +705,7 @@
       const bodyEl = document.getElementById("so-body");
       bodyEl.innerHTML = "";
       Object.values(allSalesOrders)
-        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .sort((a, b) => parseUtc(b.created_at) - parseUtc(a.created_at))
         .forEach(o => {
           const haystack = `${o.customer_name} ${o.employee_id}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
@@ -705,7 +714,7 @@
           const grandTotal = subtotal * (1 + (o.vat_percent || 0) / 100);
           const totalPaid = (o.payments || []).reduce((sum, p) => sum + p.amount, 0);
           const balanceRemaining = grandTotal - totalPaid;
-          const created = new Date(o.created_at).toLocaleString();
+          const created = parseUtc(o.created_at).toLocaleString();
 
           const receiptLinks = (o.payments || []).map((p, i) =>
             `<a href="/sales-orders/${o.id}/payments/${p.id}/document/receipt" target="_blank">📄 Receipt #${i + 1}</a>`
@@ -928,15 +937,15 @@
       const bodyEl = document.getElementById("req-body");
       bodyEl.innerHTML = "";
       Object.values(allRequisitions)
-        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+        .sort((a, b) => parseUtc(b.created_at) - parseUtc(a.created_at))
         .forEach(r => {
           const haystack = `${r.item_name} ${r.employee_id} ${r.product_reference || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
 
           const row = document.createElement("tr");
           if (r.wastage && r.wastage > 0) row.classList.add("low-stock-row");
-          const opened = new Date(r.created_at).toLocaleString();
-          const closed = r.closed_at ? new Date(r.closed_at).toLocaleString() : "";
+          const opened = parseUtc(r.created_at).toLocaleString();
+          const closed = r.closed_at ? parseUtc(r.closed_at).toLocaleString() : "";
           row.innerHTML = `
             <td>${r.item_name} (${r.sku})</td><td>${r.employee_id}</td><td>${r.product_reference || ""}</td>
             <td>${r.quantity_requested}</td><td>${r.quantity_issued}</td>
@@ -1060,7 +1069,7 @@
         detailTableEl.style.display = "table";
         data.transactions.forEach(tx => {
           const row = document.createElement("tr");
-          const dateTime = new Date(tx.created_at).toLocaleString();
+          const dateTime = parseUtc(tx.created_at).toLocaleString();
           row.innerHTML = `
             <td>${dateTime}</td><td>${tx.employee_id}</td>
             <td class="type-${tx.type}">${tx.type}</td>
@@ -1078,7 +1087,7 @@
 
       const rows = [["Date", "Employee", "Type", "Amount", "Currency", "Category", "Note"]];
       lastReportData.transactions.forEach(tx => {
-        const dateTime = new Date(tx.created_at).toLocaleString();
+        const dateTime = parseUtc(tx.created_at).toLocaleString();
         rows.push([dateTime, tx.employee_id, tx.type, tx.amount, tx.currency, tx.category, tx.note || ""]);
       });
 
@@ -1261,7 +1270,7 @@
 
       if (company.trial_ends_at) {
         const banner = document.getElementById("trial-banner");
-        const endsAt = new Date(company.trial_ends_at);
+        const endsAt = parseUtc(company.trial_ends_at);
         const daysLeft = Math.ceil((endsAt - new Date()) / (1000 * 60 * 60 * 24));
         const isFree = company.plan === "free";
         banner.style.display = "block";
