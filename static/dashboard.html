@@ -71,9 +71,12 @@
         <label style="display:block; font-size:12px; color:#888;" data-i18n="to">To</label>
         <input type="date" id="report-end" style="padding:8px; border:1px solid #ddd; border-radius:6px;">
       </div>
+      <button onclick="quickReport('week')" style="padding:8px 14px; background:white; color:#2c3e50; border:1px solid #2c3e50; border-radius:6px; cursor:pointer;">This Week</button>
+      <button onclick="quickReport('month')" style="padding:8px 14px; background:white; color:#2c3e50; border:1px solid #2c3e50; border-radius:6px; cursor:pointer;">This Month</button>
+      <button onclick="quickReport('year')" style="padding:8px 14px; background:white; color:#2c3e50; border:1px solid #2c3e50; border-radius:6px; cursor:pointer;">This Year</button>
       <button onclick="runReport()" style="padding:8px 16px; background:#2c3e50; color:white; border:none; border-radius:6px; cursor:pointer;" data-i18n="get_report">Get Report</button>
       <button onclick="exportReportCSV()" style="padding:8px 16px; background:#2e8b57; color:white; border:none; border-radius:6px; cursor:pointer;" data-i18n="export_csv">Export to Excel (CSV)</button>
-      <button onclick="window.print()" style="padding:8px 16px; background:#6c3483; color:white; border:none; border-radius:6px; cursor:pointer;" data-i18n="print_pdf">Print / Save as PDF</button>
+      <button onclick="printReport()" style="padding:8px 16px; background:#6c3483; color:white; border:none; border-radius:6px; cursor:pointer;" data-i18n="print_pdf">Print / Save as PDF</button>
     </div>
     <div id="report-error" style="color:#c0392b; font-size:13px; margin-top:10px;"></div>
     <div id="report-summary" style="display:none; margin-top:16px; display:flex; gap:16px; flex-wrap:wrap;"></div>
@@ -362,6 +365,144 @@
       return new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(str) ? str : str + "Z");
     }
 
+    // ---------- Period filters and section printing ----------
+    const periodState = { tx: "all", inv: "all", far: "all", so: "all", req: "all", move: "all" };
+
+    function toLocalDate(v) {
+      if (!v) return null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return new Date(String(v) + "T00:00:00");
+      return parseUtc(v);
+    }
+
+    function periodStart(p) {
+      const n = new Date();
+      if (p === "month") return new Date(n.getFullYear(), n.getMonth(), 1);
+      if (p === "year") return new Date(n.getFullYear(), 0, 1);
+      return null;
+    }
+
+    function inPeriod(value, key) {
+      const start = periodStart(periodState[key]);
+      if (!start) return true;
+      const d = toLocalDate(value);
+      return !!d && d >= start;
+    }
+
+    function periodLabel(key) {
+      const n = new Date();
+      if (periodState[key] === "month") return "This month (" + n.toLocaleString("en", { month: "long", year: "numeric" }) + ")";
+      if (periodState[key] === "year") return "This year (" + n.getFullYear() + ")";
+      return "All dates";
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function printHtml(title, subtitle, bodyHtml) {
+      const w = window.open("", "_blank");
+      if (!w) { alert("Please allow pop-ups for this site, then try again."); return; }
+      const company = (document.querySelector("h1").textContent || "").replace("Live Dashboard — ", "");
+      const css = "body{font-family:Arial,sans-serif;padding:24px;color:#222}h1{font-size:20px;margin:0}h2{font-size:16px;margin:4px 0 2px}" +
+        ".sub{color:#666;font-size:12px;margin-bottom:14px}table{width:100%;border-collapse:collapse;margin-bottom:16px}" +
+        "th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;font-size:12px}th{background:#f2f2f2}button{display:none}" +
+        ".low-stock-row{background:#fff8e1}.type-income,.direction-in{color:#2e8b57;font-weight:bold}.type-expense,.direction-out{color:#c0392b;font-weight:bold}" +
+        ".card{display:inline-block;margin-right:24px}.card .label{font-size:12px;color:#666}.card .value{font-size:18px;font-weight:bold}";
+      w.document.write("<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>" + escHtml(title) + "</title><style>" + css + "</style></head><body>" +
+        "<h1>" + escHtml(company) + "</h1><h2>" + escHtml(title) + "</h2><div class=\"sub\">" + escHtml(subtitle) +
+        " &middot; Printed " + escHtml(new Date().toLocaleString()) + "</div>" + bodyHtml + "</body></html>");
+      w.document.close();
+      w.focus();
+      setTimeout(() => w.print(), 400);
+    }
+
+    function tableForPrint(bodyId) {
+      const table = document.getElementById(bodyId).closest("table").cloneNode(true);
+      const headCells = table.querySelectorAll("thead th");
+      if (headCells.length && headCells[headCells.length - 1].textContent.trim() === "") {
+        table.querySelectorAll("tr").forEach(tr => { if (tr.lastElementChild) tr.removeChild(tr.lastElementChild); });
+      }
+      table.removeAttribute("id");
+      return table.outerHTML;
+    }
+
+    function printSection(key) {
+      const s = periodSections.find(x => x.key === key);
+      const search = (document.getElementById(s.search).value || "").trim();
+      let sub = periodLabel(key);
+      if (key === "inv" && periodState.inv !== "all") sub += " — items with stock movements in this period";
+      if (search) sub += " — search: " + search;
+      printHtml(s.title, sub, tableForPrint(s.body));
+    }
+
+    function setPeriod(key, p) {
+      periodState[key] = p;
+      const s = periodSections.find(x => x.key === key);
+      s.render();
+      document.querySelectorAll("#period-bar-" + key + " .pbtn").forEach(b => {
+        const on = b.getAttribute("data-p") === p;
+        b.style.background = on ? "#2c3e50" : "white";
+        b.style.color = on ? "white" : "#2c3e50";
+      });
+    }
+
+    const periodSections = [
+      { key: "tx",   title: "Transactions",           search: "tx-search",   body: "tx-body",       render: () => renderTransactionsTable() },
+      { key: "inv",  title: "Raw Materials Inventory", search: "inv-search",  body: "inv-body",      render: () => renderInventoryTable() },
+      { key: "far",  title: "Fixed Asset Register",    search: "far-search",  body: "far-body",      render: () => renderFixedAssetTable() },
+      { key: "so",   title: "Sales Orders",            search: "so-search",   body: "so-body",       render: () => renderSalesOrdersTable() },
+      { key: "req",  title: "Requisitions (Store → Process → Final Product)", search: "req-search", body: "req-body", render: () => renderRequisitionsTable() },
+      { key: "move", title: "Recent Stock Movements",  search: "move-search", body: "movement-body", render: () => renderMovementsTable() }
+    ];
+
+    function buildPeriodBars() {
+      const btn = "padding:7px 12px; font-size:13px; border:1px solid #2c3e50; border-radius:6px; cursor:pointer; margin-left:6px; ";
+      periodSections.forEach(s => {
+        const input = document.getElementById(s.search);
+        const bar = document.createElement("span");
+        bar.id = "period-bar-" + s.key;
+        bar.innerHTML =
+          '<button class="pbtn" data-p="all" style="' + btn + 'background:#2c3e50;color:white;" onclick="setPeriod(\'' + s.key + '\',\'all\')">All</button>' +
+          '<button class="pbtn" data-p="month" style="' + btn + 'background:white;color:#2c3e50;" onclick="setPeriod(\'' + s.key + '\',\'month\')">This Month</button>' +
+          '<button class="pbtn" data-p="year" style="' + btn + 'background:white;color:#2c3e50;" onclick="setPeriod(\'' + s.key + '\',\'year\')">This Year</button>' +
+          '<button style="' + btn + 'background:#6c3483;color:white;border-color:#6c3483;" onclick="printSection(\'' + s.key + '\')">Print / PDF</button>';
+        input.insertAdjacentElement("afterend", bar);
+      });
+    }
+
+    function ymd(d) {
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+
+    function quickReport(p) {
+      const n = new Date();
+      let start;
+      if (p === "week") {
+        start = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+        start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+      } else if (p === "month") {
+        start = new Date(n.getFullYear(), n.getMonth(), 1);
+      } else {
+        start = new Date(n.getFullYear(), 0, 1);
+      }
+      document.getElementById("report-start").value = ymd(start);
+      document.getElementById("report-end").value = ymd(n);
+      runReport();
+    }
+
+    function printReport() {
+      const start = document.getElementById("report-start").value;
+      const end = document.getElementById("report-end").value;
+      const summary = document.getElementById("report-summary").innerHTML.trim();
+      if (!start || !end || !lastReportData) { alert("Click Get Report first, then print."); return; }
+      let html = summary ? "<div>" + summary + "</div>" : "";
+      html += document.getElementById("report-table").outerHTML;
+      html += "<h2>Itemized Transactions</h2>" + document.getElementById("report-detail-table").outerHTML;
+      html = html.replace(/display:\s*none;?/g, "");
+      printHtml("Report", start + " to " + end, html);
+    }
+    // ---------- end of period filters and printing ----------
+
     const authHeader = "Basic " + btoa(`${dashUser}:${dashPass}`);
 
     function fmt(amount, cur) {
@@ -431,6 +572,7 @@
         .forEach(tx => {
           const haystack = `${tx.employee_id} ${tx.category} ${tx.note || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
+          if (!inPeriod(tx.created_at, "tx")) return;
 
           const row = document.createElement("tr");
           row.id = `tx-row-${tx.id}`;
@@ -533,9 +675,12 @@
     function renderInventoryTable() {
       const filter = (document.getElementById("inv-search").value || "").toLowerCase();
       invBody.innerHTML = "";
+      const activeIds = periodState.inv === "all" ? null :
+        new Set(Object.values(allMovements).filter(m => inPeriod(m.created_at, "inv")).map(m => m.inventory_item_id));
       Object.values(inventoryItems).filter(i => i.category !== "fixed_asset").forEach(item => {
         const haystack = `${item.sku} ${item.name}`.toLowerCase();
         if (filter && !haystack.includes(filter)) return;
+        if (activeIds && !activeIds.has(item.id)) return;
 
         const row = document.createElement("tr");
         const isLow = item.reorder_level > 0 && item.quantity_on_hand <= item.reorder_level;
@@ -562,6 +707,7 @@
       Object.values(inventoryItems).filter(i => i.category === "fixed_asset").forEach(item => {
         const haystack = `${item.sku} ${item.name} ${item.serial_number || ""} ${item.location || ""}`.toLowerCase();
         if (filter && !haystack.includes(filter)) return;
+        if (!inPeriod(item.acquisition_date, "far")) return;
 
         const { accumulated, bookValue } = calcDepreciation(item);
         const acquired = item.acquisition_date ? new Date(item.acquisition_date).toLocaleDateString() : "";
@@ -676,6 +822,7 @@
         .forEach(move => {
           const haystack = `${move.item_name} ${move.sku} ${move.employee_id || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
+          if (!inPeriod(move.created_at, "move")) return;
 
           const row = document.createElement("tr");
           const dateTime = move.created_at ? parseUtc(move.created_at).toLocaleString() : "";
@@ -710,6 +857,7 @@
         .forEach(o => {
           const haystack = `${o.customer_name} ${o.employee_id}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
+          if (!inPeriod(o.created_at, "so")) return;
 
           const subtotal = o.line_items.reduce((sum, li) => sum + (li.quantity * li.unit_price), 0);
           const grandTotal = subtotal * (1 + (o.vat_percent || 0) / 100);
@@ -942,6 +1090,7 @@
         .forEach(r => {
           const haystack = `${r.item_name} ${r.employee_id} ${r.product_reference || ""}`.toLowerCase();
           if (filter && !haystack.includes(filter)) return;
+          if (!inPeriod(r.created_at, "req")) return;
 
           const row = document.createElement("tr");
           if (r.wastage && r.wastage > 0) row.classList.add("low-stock-row");
@@ -1355,6 +1504,7 @@
       };
     }
 
+    buildPeriodBars();
     loadInitial();
     loadEmployees();
     connectWebSocket();
