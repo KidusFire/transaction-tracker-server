@@ -319,6 +319,7 @@
         const key = el.getAttribute("data-i18n");
         if (dict[key]) el.textContent = dict[key];
       });
+      if (window.wsLive) { const st = document.getElementById("status"); if (st) st.textContent = "● Live"; }
       document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
         const key = el.getAttribute("data-i18n-placeholder");
         if (dict[key]) el.placeholder = dict[key];
@@ -1309,6 +1310,7 @@
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws?user=${encodeURIComponent(dashUser)}&pw=${encodeURIComponent(dashPass)}`);
 
       ws.onopen = () => {
+        window.wsLive = true;
         statusEl.textContent = "● Live";
         statusEl.classList.add("connected");
       };
@@ -1346,6 +1348,7 @@
       };
 
       ws.onclose = () => {
+        window.wsLive = false;
         statusEl.textContent = "Disconnected — retrying...";
         statusEl.classList.remove("connected");
         setTimeout(connectWebSocket, 3000);
