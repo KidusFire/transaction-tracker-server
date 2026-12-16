@@ -164,6 +164,7 @@ class CreditNoteOut(BaseModel):
 
 class SalesOrderOut(BaseModel):
     id: int
+    order_no: Optional[str] = None
     employee_id: str
     customer_name: str
     customer_contact: Optional[str]

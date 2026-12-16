@@ -770,7 +770,7 @@
 
           const row = document.createElement("tr");
           row.innerHTML = `
-            <td>SO-${o.id}</td><td>${o.customer_name}</td><td>${o.customer_contact || ""}</td>
+            <td>${o.order_no || ("SO-" + o.id)}</td><td>${o.customer_name}</td><td>${o.customer_contact || ""}</td>
             <td>${o.employee_id}</td><td>${fmt(grandTotal, o.currency)}</td><td>${o.currency}</td>
             <td>${statusCell}</td><td>${created}</td>
             <td>${docsCell}</td>

@@ -66,12 +66,13 @@ def generate_document_pdf(doc_type_label: str, company_name: str, order, line_it
     elements.append(Spacer(1, 10 * mm))
 
     meta = [
-        ["Document #:", f"SO-{order.id}"],
+        ["Document #:", getattr(order, "display_no", f"SO-{order.id}")],
         ["Date:", datetime.utcnow().strftime("%Y-%m-%d")],
         ["Customer:", order.customer_name],
         ["Contact:", order.customer_contact or "-"],
-        ["Currency:", order.currency],
     ]
+    if not is_delivery_note:
+        meta.append(["Currency:", order.currency])
     meta_table = Table(meta, colWidths=[35 * mm, 120 * mm])
     meta_table.setStyle(TableStyle([
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
@@ -233,10 +234,10 @@ def generate_receipt_pdf(company_name: str, order, payment, total_paid_to_date: 
     balance_remaining = max(grand_total - total_paid_to_date, 0)
 
     meta = [
-        ["Receipt #:", f"SO-{order.id}-P{payment.id}"],
+        ["Receipt #:", getattr(payment, "display_no", f"SO-{order.id}-P{payment.id}")],
         ["Date:", payment.created_at.strftime("%Y-%m-%d")],
         ["Customer:", order.customer_name],
-        ["Order Reference:", f"SO-{order.id}"],
+        ["Order Reference:", getattr(order, "display_no", f"SO-{order.id}")],
         ["Received By:", payment.received_by],
     ]
     meta_table = Table(meta, colWidths=[40 * mm, 115 * mm])
@@ -332,7 +333,7 @@ def generate_certificate_pdf(cert_type_label: str, company_name: str, order, lin
     elements.append(Spacer(1, 10 * mm))
 
     meta = [
-        ["Order Reference:", f"SO-{order.id}"],
+        ["Order Reference:", getattr(order, "display_no", f"SO-{order.id}")],
         ["Customer:", order.customer_name],
         ["Date Issued:", datetime.utcnow().strftime("%Y-%m-%d")],
     ]
@@ -350,7 +351,7 @@ def generate_certificate_pdf(cert_type_label: str, company_name: str, order, lin
     if cert_type_label == "PROVISIONAL ACCEPTANCE CERTIFICATE":
         test_date = order.testing_completed_at.strftime("%Y-%m-%d") if order.testing_completed_at else "the date recorded"
         statement = (
-            f"This is to certify that the following goods/equipment supplied under Order SO-{order.id} "
+            f"This is to certify that the following goods/equipment supplied under Order {getattr(order, 'display_no', 'SO-' + str(order.id))} "
             f"— {item_desc} — have been installed and tested at site on {test_date}, and found to be in "
             f"good working order. This Provisional Acceptance is issued subject to Final Acceptance "
             f"following the trial period specified in the contract between the parties."
@@ -359,7 +360,7 @@ def generate_certificate_pdf(cert_type_label: str, company_name: str, order, lin
         handover_date = order.handover_at.strftime("%Y-%m-%d") if order.handover_at else "the date of handover"
         months = order.warranty_months or 12
         statement = (
-            f"This is to certify that the goods supplied under Order SO-{order.id} — {item_desc} — "
+            f"This is to certify that the goods supplied under Order {getattr(order, 'display_no', 'SO-' + str(order.id))} — {item_desc} — "
             f"are warranted by {company_name} against defects in material and workmanship for a period "
             f"of {months} months from the date of handover, {handover_date}. This warranty covers the "
             f"repair or replacement of defective parts under normal use conditions, and excludes damage "
@@ -369,7 +370,7 @@ def generate_certificate_pdf(cert_type_label: str, company_name: str, order, lin
         handover_date = order.handover_at.strftime("%Y-%m-%d") if order.handover_at else "handover"
         final_date = order.final_accepted_at.strftime("%Y-%m-%d") if order.final_accepted_at else datetime.utcnow().strftime("%Y-%m-%d")
         statement = (
-            f"This is to certify that the goods/equipment supplied under Order SO-{order.id} — {item_desc} — "
+            f"This is to certify that the goods/equipment supplied under Order {getattr(order, 'display_no', 'SO-' + str(order.id))} — {item_desc} — "
             f"have satisfactorily completed the trial period following handover on {handover_date}, and are "
             f"hereby finally accepted by the Customer as of {final_date}. This Final Acceptance concludes the "
             f"delivery and commissioning obligations of {company_name} under this order, without prejudice to "
@@ -436,10 +437,10 @@ def generate_credit_note_pdf(company_name: str, order, credit_note,
     elements.append(Spacer(1, 10 * mm))
 
     meta = [
-        ["Credit Note #:", f"SO-{order.id}-C{credit_note.id}"],
+        ["Credit Note #:", getattr(credit_note, "display_no", f"SO-{order.id}-C{credit_note.id}")],
         ["Date:", credit_note.created_at.strftime("%Y-%m-%d")],
         ["Customer:", order.customer_name],
-        ["Order Reference:", f"SO-{order.id}"],
+        ["Order Reference:", getattr(order, "display_no", f"SO-{order.id}")],
         ["Issued By:", credit_note.issued_by],
     ]
     meta_table = Table(meta, colWidths=[40 * mm, 115 * mm])

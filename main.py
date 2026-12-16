@@ -374,6 +374,30 @@ def billing_return_page():
 
 # ============ SALES ORDERS (document lifecycle: Proforma -> Invoice -> ... ) ============
 
+def _order_no(db: Session, order: models.SalesOrder) -> str:
+    """Per-company order number: SO-1, SO-2, ... counted within this company only
+    (the database id is global across all companies, so it is not shown to users)."""
+    n = db.query(models.SalesOrder).filter(
+        models.SalesOrder.company_id == order.company_id,
+        models.SalesOrder.id <= order.id
+    ).count()
+    return f"SO-{n}"
+
+
+def _payment_index(db: Session, order: models.SalesOrder, payment) -> int:
+    ids = [p.id for p in db.query(models.SalesOrderPayment).filter(
+        models.SalesOrderPayment.sales_order_id == order.id
+    ).order_by(models.SalesOrderPayment.created_at, models.SalesOrderPayment.id).all()]
+    return ids.index(payment.id) + 1 if payment.id in ids else 1
+
+
+def _credit_note_index(db: Session, order: models.SalesOrder, credit_note) -> int:
+    ids = [c.id for c in db.query(models.SalesOrderCreditNote).filter(
+        models.SalesOrderCreditNote.sales_order_id == order.id
+    ).order_by(models.SalesOrderCreditNote.created_at, models.SalesOrderCreditNote.id).all()]
+    return ids.index(credit_note.id) + 1 if credit_note.id in ids else 1
+
+
 def _sales_order_to_out(db: Session, order: models.SalesOrder) -> schemas.SalesOrderOut:
     """Shared builder — queries this order's line items, payments, and credit notes
     and assembles the full SalesOrderOut. Used everywhere a SalesOrder is returned,
@@ -389,7 +413,7 @@ def _sales_order_to_out(db: Session, order: models.SalesOrder) -> schemas.SalesO
     ).order_by(models.SalesOrderCreditNote.created_at).all()
 
     return schemas.SalesOrderOut(
-        id=order.id, employee_id=order.employee_id, customer_name=order.customer_name,
+        id=order.id, order_no=_order_no(db, order), employee_id=order.employee_id, customer_name=order.customer_name,
         customer_contact=order.customer_contact, currency=order.currency, status=order.status,
         note=order.note, validity_days=order.validity_days, delivery_terms=order.delivery_terms,
         downpayment_percent=order.downpayment_percent, payment_terms=order.payment_terms,
@@ -659,6 +683,7 @@ def download_proforma(
         models.SalesOrderLineItem.sales_order_id == order.id
     ).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_document_pdf(
         "PROFORMA INVOICE (QUOTE)", company.name, order, line_items, company.bank_details,
         company.logo_image, company.logo_mime,
@@ -668,7 +693,7 @@ def download_proforma(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Proforma_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="Proforma_{order.display_no}.pdf"'}
     )
 
 
@@ -690,6 +715,7 @@ def download_invoice(
         models.SalesOrderLineItem.sales_order_id == order.id
     ).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_document_pdf(
         "SALES INVOICE", company.name, order, line_items, company.bank_details,
         company.logo_image, company.logo_mime,
@@ -699,7 +725,7 @@ def download_invoice(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Invoice_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="Invoice_{order.display_no}.pdf"'}
     )
 
 
@@ -721,6 +747,7 @@ def download_delivery_note(
         models.SalesOrderLineItem.sales_order_id == order.id
     ).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_document_pdf(
         "DELIVERY NOTE", company.name, order, line_items, company.bank_details,
         company.logo_image, company.logo_mime, is_delivery_note=True,
@@ -730,7 +757,7 @@ def download_delivery_note(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="DeliveryNote_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="DeliveryNote_{order.display_no}.pdf"'}
     )
 
 
@@ -808,6 +835,8 @@ def download_payment_receipt(
     ).order_by(models.SalesOrderPayment.created_at).all()
     total_paid_up_to_this_one = sum(p.amount for p in all_payments if p.created_at <= payment.created_at)
 
+    order.display_no = _order_no(db, order)
+    payment.display_no = f"{order.display_no}-P{_payment_index(db, order, payment)}"
     pdf_bytes = documents.generate_receipt_pdf(
         company.name, order, payment, total_paid_up_to_this_one, grand_total,
         company.logo_image, company.logo_mime,
@@ -817,7 +846,7 @@ def download_payment_receipt(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="Receipt_SO-{order.id}-{payment.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="Receipt_{payment.display_no}.pdf"'}
     )
 
 
@@ -837,6 +866,7 @@ def download_provisional_acceptance(
 
     line_items = db.query(models.SalesOrderLineItem).filter(models.SalesOrderLineItem.sales_order_id == order.id).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_certificate_pdf(
         "PROVISIONAL ACCEPTANCE CERTIFICATE", company.name, order, line_items,
         company.logo_image, company.logo_mime,
@@ -846,7 +876,7 @@ def download_provisional_acceptance(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="ProvisionalAcceptance_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="ProvisionalAcceptance_{order.display_no}.pdf"'}
     )
 
 
@@ -866,6 +896,7 @@ def download_warranty_certificate(
 
     line_items = db.query(models.SalesOrderLineItem).filter(models.SalesOrderLineItem.sales_order_id == order.id).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_certificate_pdf(
         "WARRANTY CERTIFICATE", company.name, order, line_items,
         company.logo_image, company.logo_mime,
@@ -875,7 +906,7 @@ def download_warranty_certificate(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="WarrantyCertificate_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="WarrantyCertificate_{order.display_no}.pdf"'}
     )
 
 
@@ -895,6 +926,7 @@ def download_final_acceptance(
 
     line_items = db.query(models.SalesOrderLineItem).filter(models.SalesOrderLineItem.sales_order_id == order.id).all()
 
+    order.display_no = _order_no(db, order)
     pdf_bytes = documents.generate_certificate_pdf(
         "FINAL ACCEPTANCE CERTIFICATE", company.name, order, line_items,
         company.logo_image, company.logo_mime,
@@ -904,7 +936,7 @@ def download_final_acceptance(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="FinalAcceptance_SO-{order.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="FinalAcceptance_{order.display_no}.pdf"'}
     )
 
 
@@ -927,6 +959,8 @@ def download_credit_note(
     if not credit_note:
         raise HTTPException(status_code=404, detail="Credit note not found")
 
+    order.display_no = _order_no(db, order)
+    credit_note.display_no = f"{order.display_no}-C{_credit_note_index(db, order, credit_note)}"
     pdf_bytes = documents.generate_credit_note_pdf(
         company.name, order, credit_note, company.logo_image, company.logo_mime,
     )
@@ -935,7 +969,7 @@ def download_credit_note(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="CreditNote_SO-{order.id}-{credit_note.id}.pdf"'}
+        headers={"Content-Disposition": f'attachment; filename="CreditNote_{credit_note.display_no}.pdf"'}
     )
 
 
